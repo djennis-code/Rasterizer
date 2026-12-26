@@ -1,6 +1,7 @@
-﻿namespace Rasteriser;
+namespace Rasteriser;
 
 using Raylib_cs;
+using System.Reflection.Metadata.Ecma335;
 
 public class Window(int x, int y)
 {
@@ -70,7 +71,7 @@ public static class Renderer
             Raylib.EndDrawing();
 
 			deltaTime = Raylib.GetFrameTime();
-			Console.WriteLine(deltaTime);
+			//Console.WriteLine(deltaTime);
         }
 
 		Raylib.CloseWindow();
@@ -84,8 +85,8 @@ public static class Renderer
 		{
 			Model model = scene.models[i];
 
-			if (Raylib.IsKeyDown(KeyboardKey.Right)) model.transform.rotation.y -= turnSpeed;
-            else if (Raylib.IsKeyDown(KeyboardKey.Left)) model.transform.rotation.y += turnSpeed;
+			if (Raylib.IsKeyDown(KeyboardKey.Left)) model.transform.rotation.y -= turnSpeed;
+            else if (Raylib.IsKeyDown(KeyboardKey.Right)) model.transform.rotation.y += turnSpeed;
 
 			if (Raylib.IsKeyDown(KeyboardKey.Up)) model.transform.rotation.x -= turnSpeed;
             else if (Raylib.IsKeyDown(KeyboardKey.Down)) model.transform.rotation.x += turnSpeed;
@@ -160,31 +161,39 @@ public static class Renderer
         if (xMin > xMax || yMin > yMax)
             return;
 
+        // initialise the triangle weights
+        triangle.GetWeights();
+
+        // weights of the pixel at the topleft of the screen
+        float3 initialWeights = triangle.GetWeightsAtPoint(
+            new float2(xMin + 0.5f, yMin + 0.5f)
+        );
+
+        float3 stepX = triangle.weightStepX;
+        float3 stepY = triangle.weightStepY;
+
         Parallel.For(yMin, yMax, y =>
         {
             int rowOffset = y * window.size.x;
 
-            for (int x = xMin; x < xMax; x++)
+            float3 weights = initialWeights + (y - yMin) * stepY;
+
+            for (int x = xMin; x < xMax; x++, weights += stepX)
             {
-                float2 point = new(x + 0.5f, y + 0.5f);
+                if (!triangle.IsPointInTriangle(weights)) continue;
+                
+                int pixelIndex = rowOffset + x;
 
-                float3 weights = triangle.GetWeightsAtPoint(point);
+                float depth = depthBuffer[pixelIndex];
+                float newDepth = triangle.GetDepthAtPoint(weights);
 
-                if (triangle.IsPointInTriangle(weights))
-                {
-                    int pixelIndex = rowOffset + x;
+                if (newDepth > depth) continue;
 
-                    float depth = depthBuffer[pixelIndex];
-                    float newDepth = triangle.GetDepthAtPoint(weights);
+                float3 normal = triangle.GetNormalAtPoint(tri, weights);
 
-                    if (newDepth > depth) continue;
-
-                    float3 normal = triangle.GetNormalAtPoint(tri, weights);
-
-                    depthBuffer[pixelIndex] = newDepth;
-                    normalBuffer[pixelIndex] = normal;
-                    albedoBuffer[pixelIndex] = Color.Lerp(Color.Black, tri.col, GetDirectionalLight(normal));
-                }
+                depthBuffer[pixelIndex] = newDepth;
+                normalBuffer[pixelIndex] = normal;
+                albedoBuffer[pixelIndex] = Color.Lerp(Color.Black, tri.col, GetDirectionalLight(normal));
             }
         });
     }
