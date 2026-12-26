@@ -1,4 +1,4 @@
-﻿namespace Rasteriser;
+namespace Rasteriser;
 
 using Raylib_cs;
 
@@ -7,6 +7,23 @@ public struct Vertex(float3 position, float3 normal, float2 texCoord)
     public float3 position = position; 
     public float3 normal = normal; 
     public float2 texCoord = texCoord;
+}
+
+public struct Edge
+{
+    public float A;
+    public float B;
+    public float C;
+
+    public Edge(float2 p1, float2 p2)
+    {
+        A = p1.y - p2.y;
+        B = p2.x - p1.x;
+        C = p1.x * p2.y - p1.y * p2.x;
+    }
+
+    public float Evaluate(float2 point)
+        => A * point.x + B * point.y + C;
 }
 
 public struct Triangle(Vertex vertex1, Vertex vertex2, Vertex vertex3)
@@ -49,7 +66,9 @@ public struct Triangle2D(float3 p1, float3 p2, float3 p3)
     public float2 boundsMin;
     public float2 boundsMax;
 
-    private float invArea;
+    public float3 weightStepX;
+    public float3 weightStepY;
+    public float3 weightConstant;
 
     public void GetBounds()
     {
@@ -57,9 +76,6 @@ public struct Triangle2D(float3 p1, float3 p2, float3 p3)
         boundsMin.y = MathF.Min(MathF.Min(vertex1.y, vertex2.y), vertex3.y);
         boundsMax.x = MathF.Max(MathF.Max(vertex1.x, vertex2.x), vertex3.x);
         boundsMax.y = MathF.Max(MathF.Max(vertex1.y, vertex2.y), vertex3.y);
-
-        float area = GetTriangleArea(vertex1, vertex2, vertex3);
-        invArea = 1f / area;
     }
 
     public bool IsPointInBounds(float2 point)
@@ -67,37 +83,37 @@ public struct Triangle2D(float3 p1, float3 p2, float3 p3)
         return (boundsMin.x <= point.x && boundsMax.x >= point.x && boundsMin.y <= point.y && boundsMax.y >= point.y);
     }
 
-    private float GetTriangleArea(float2 a, float2 b, float2 p)
+    public void GetWeights()
     {
-        float2 ab = b - a;
-        float2 ap = p - a;
+        Edge BC = new(vertex2, vertex3);
+        Edge CA = new(vertex3, vertex1);
+        Edge AB = new(vertex1, vertex2);
 
-        return 0.5f * Support.Cross(ab, ap);
-    } 
+        float area = AB.Evaluate(vertex3);
+        float invArea = 1f / area;
+
+        weightStepX = invArea * new float3(BC.A, CA.A, AB.A);
+        weightStepY = invArea * new float3(BC.B, CA.B, AB.B);
+        weightConstant = invArea * new float3(BC.C, CA.C, AB.C);
+    }
 
     public float3 GetWeightsAtPoint(float2 point)
-    {
-        float weightAB = GetTriangleArea(vertex1, vertex2, point);
-        float weightBC = GetTriangleArea(vertex2, vertex3, point);
-        float weightCA = GetTriangleArea(vertex3, vertex1, point);
-
-        return new float3(weightBC, weightCA, weightAB);
-    }
+        => point.x * weightStepX + point.y * weightStepY + weightConstant;
 
     public bool IsPointInTriangle(float3 weights)
     {
-        bool sideBC = weights.x <= 0;
-        bool sideCA = weights.y <= 0;
-        bool sideAB = weights.z <= 0;
+        bool sideBC = weights.x >= 0;
+        bool sideCA = weights.y >= 0;
+        bool sideAB = weights.z >= 0;
 
         return (sideAB && sideBC && sideCA);
     }
 
     public float GetDepthAtPoint(float3 weights)
-        => (weights.x * depth1 + weights.y * depth2 + weights.z * depth3) * invArea;
+        => weights.x * depth1 + weights.y * depth2 + weights.z * depth3;
 
     public float3 GetNormalAtPoint(Triangle triangle, float3 weights)
-        => invArea * (weights.x * triangle.vertex1.normal + weights.y * triangle.vertex2.normal + weights.z * triangle.vertex3.normal);
+        => weights.x * triangle.vertex1.normal + weights.y * triangle.vertex2.normal + weights.z * triangle.vertex3.normal;
 }
 
 public class Model
