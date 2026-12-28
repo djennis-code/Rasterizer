@@ -2,8 +2,8 @@
 
 public static class Program
 {
+    static float3 position = new(0f, 0.0f, 5f);
     static float3 scale = new(1f, 1f, 1f);
-    static float3 position = new(0f, 0f, 4f);
     static float3 rotation = new(3.14f, 0f, 0f);
 
     static Scene scene = new();
@@ -12,11 +12,10 @@ public static class Program
     {
         Renderer.CreateWindow(1200, 800);
 
-        Model model = ObjectParser.LoadOBJ("../../../monkey.obj");
+        Mesh mesh = ObjectParser.LoadOBJ("../../../models/dragonLowRes.obj");
+        Model model = Model.FromMesh(mesh);
 
-        model.transform.position = position;
-        model.transform.rotation = rotation;
-        model.transform.scale = scale;
+        model.Transform.Set(position, rotation, scale);
 
         //model.GetRandomColors();
         //model.PrintInfo();

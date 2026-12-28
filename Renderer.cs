@@ -1,17 +1,38 @@
-namespace Rasteriser;
+﻿namespace Rasteriser;
 
 using Raylib_cs;
 using System.Reflection.Metadata.Ecma335;
+using System.Runtime.ConstrainedExecution;
 
 public class Window(int x, int y)
 {
 	public int2 size = new(x, y);
 	public float2 centerOffset = new(x / 2, y / 2);
+    public object[] locks = new object[x * y];
 
-	public void Init()
+    public readonly Color[] albedoBuffer = new Color[x * y];
+    public readonly float[] depthBuffer = new float[x * y];
+    public readonly float3[] normalBuffer = new float3[x * y];
+
+    public void Init()
 	{
 		Raylib.InitWindow(x, y, "rasteriser");
-	}
+    }
+
+    public void ClearBuffers()
+    {
+        Array.Clear(albedoBuffer);
+        Array.Fill(depthBuffer, float.PositiveInfinity);
+        //Array.Clear(normalBuffer);
+
+        if (locks[0] == null)
+        {
+            for (int i = 0; i < locks.Length; i++)
+            {
+                locks[i] = new object();
+            }
+        }
+    }
 }
 
 public static class Renderer
@@ -21,17 +42,11 @@ public static class Renderer
 
 	public static float deltaTime;
 
-    private static Color[] albedoBuffer;
-    private static float[] depthBuffer;
-    private static float3[] normalBuffer;
     private static Texture2D screenTexture;
 
 	public static void CreateWindow(int x, int y)
 	{
-		window = new Window(x, y);
-		albedoBuffer = new Color[x * y];
-		depthBuffer = new float[x * y];
-        normalBuffer = new float3[x * y];
+        window = new Window(x, y);
     }
 
 	public static void Display(bool drawFPS)
@@ -49,186 +64,211 @@ public static class Renderer
 
         while (!Raylib.WindowShouldClose())
 		{
-			GetInput();
+            scene.Update(deltaTime);
 
             Raylib.ClearBackground(Color.Black);
             Raylib.BeginDrawing();
 
-			RenderModels();
+            window.ClearBuffers();
+            RenderModels();
 
-			unsafe
-			{
-                fixed (Color* pixels = albedoBuffer)
-				{
-					Raylib.UpdateTexture(screenTexture, pixels);
-				}
-			}
+            unsafe
+            {
+                fixed (Color* pixels = window.albedoBuffer)
+                {
+                    Raylib.UpdateTexture(screenTexture, pixels);
+                }
+            }
 
-			Raylib.DrawTexture(screenTexture, 0, 0, Color.White);
+            Raylib.DrawTexture(screenTexture, 0, 0, Color.White);
 
-			if (drawFPS) Raylib.DrawFPS(0, 0);
+            if (drawFPS) Raylib.DrawFPS(0, 0);
 
             Raylib.EndDrawing();
 
 			deltaTime = Raylib.GetFrameTime();
-			//Console.WriteLine(deltaTime);
         }
 
 		Raylib.CloseWindow();
 	}
 
-	private static void GetInput()
+	private static Color[] DepthToColors()
 	{
-		const float turnSpeed = 1e-2f;
-
-		for (int i  = 0; i < scene.models.Length; i++)
-		{
-			Model model = scene.models[i];
-
-			if (Raylib.IsKeyDown(KeyboardKey.Left)) model.transform.rotation.y -= turnSpeed;
-            else if (Raylib.IsKeyDown(KeyboardKey.Right)) model.transform.rotation.y += turnSpeed;
-
-			if (Raylib.IsKeyDown(KeyboardKey.Up)) model.transform.rotation.x -= turnSpeed;
-            else if (Raylib.IsKeyDown(KeyboardKey.Down)) model.transform.rotation.x += turnSpeed;
-        }
-	}
-
-	private static Color[] FloatsToColors(float[] values)
-	{
-		Color[] colors = new Color[values.Length];
+		Color[] colors = new Color[window.depthBuffer.Length];
 
 		float min = scene.camera.nearPlane;
 		float max = scene.camera.farPlane;
 
-        for (int i = 0; i < values.Length; i++)
-		{
-			int fac = (int) (255 * Support.Remap01(values[i], min, max));
+        Parallel.For(0, window.depthBuffer.Length, i =>
+        {
+            int fac = (int)(255 * Support.Remap01(window.depthBuffer[i], min, max));
 
-			if (float.IsInfinity(values[i])) fac = 0;
+            if (float.IsInfinity(window.depthBuffer[i])) fac = 0;
 
-			fac = Math.Clamp(fac, 0, 255);
-			colors[i] = new Color(fac, fac, fac);
-		}
+            colors[i] = new Color(fac, fac, fac);
+        });
 
 		return colors;
 	}
 
-    private static Color[] FloatsToColors(float3[] values)
+    private static Color[] NormalToColors()
     {
-        Color[] colors = new Color[values.Length];
+        Color[] colors = new Color[window.normalBuffer.Length];
 
-        for (int i = 0; i < values.Length; i++)
+        for (int i = 0; i < window.normalBuffer.Length; i++)
         {
-            float3 val = values[i];
+            float3 val = window.normalBuffer[i];
 
             if (val.x == 0 && val.y == 0 && val.z == 0) colors[i] = Color.Black;
-            else colors[i] = new Color(val.r, val.g, val.b);
+            else colors[i] = new Color(-val.r, -val.g, -val.b);
         }
 
         return colors;
     }
 
-    public static void RenderModels()
+    private static void RenderModels()
     {
-        Array.Fill(albedoBuffer, Color.Black);
-        Array.Fill(depthBuffer, float.PositiveInfinity);
-        Array.Fill(normalBuffer, new float3());
+        Parallel.ForEach(scene.models, ProcessModel);
 
         foreach (Model model in scene.models)
         {
-            model.SortTrisByDepth();
+            int triangleCount = model.RasterPoints.Count / 3;
 
-            foreach (Triangle triangle in model.triangles)
+            Parallel.For(0, triangleCount, n =>
             {
-                RenderTriangle(triangle, model.transform, scene.camera);
+                RenderTriangle(model, n);
+            });
+        }
+    }
+
+    private static void RenderTriangle(Model model, int triangleIndex)
+    {
+        int i = triangleIndex * 3;
+
+        RasterPoint r1 = model.RasterPoints[i + 0];
+        RasterPoint r2 = model.RasterPoints[i + 1];
+        RasterPoint r3 = model.RasterPoints[i + 2];
+
+        float2 p1 = r1.position;
+        float2 p2 = r2.position;
+        float2 p3 = r3.position;
+
+        (float2 boundsMin, float2 boundsMax) = Triangle.GetBounds(p1, p2, p3);
+
+        int xMin = Math.Max(0, (int) MathF.Floor(boundsMin.x));
+        int yMin = Math.Max(0, (int) MathF.Floor(boundsMin.y));
+
+        int xMax = Math.Min(window.size.x - 1, (int) MathF.Ceiling(boundsMax.x));
+        int yMax = Math.Min(window.size.y - 1, (int) MathF.Ceiling(boundsMax.y));
+
+        // early exit if bounds are too small
+        if (xMin > xMax || yMin > yMax) return;
+
+        float3 depths = new(r1.depth, r2.depth, r3.depth);
+        Matrix3 normals = new(r1.normal, r2.normal, r3.normal);
+
+        //initialise the triangle weights
+        Matrix3 weightMatrix = Triangle.GetWeights(p1, p2, p3);
+
+        // weights of the pixel at the topleft of the screen
+        float2 pixelOrigin = new float2(xMin + 0.5f, yMin + 0.5f);
+        float3 initialWeights = Triangle.GetWeightsAtPoint(pixelOrigin, weightMatrix);
+
+        float3 depthMatrix = Triangle.DepthsFromWeights(depths, weightMatrix);
+        float initialDepth = Triangle.GetDepthAtPoint(depths, initialWeights);
+
+        Matrix3 normalMatrix = Triangle.NormalsFromWeights(normals, weightMatrix);
+        float3 initialNormal = Triangle.GetNormalAtPoint(normals, initialWeights);
+
+        for (int y = yMin; y < yMax; y++)
+        {
+            int rowOffset = y * window.size.x;
+
+            float3 weights = initialWeights + (y - yMin) * weightMatrix.col2;
+            float depth = initialDepth + (y - yMin) * depthMatrix.y;
+            float3 normal = initialNormal + (y - yMin) * normalMatrix.col2;
+
+            for (int x = xMin; x < xMax; x++, weights += weightMatrix.col1, depth += depthMatrix.x, normal += normalMatrix.col1)
+            {
+                if (!Triangle.IsPointInTriangle(weights)) continue;
+
+                int pixelIndex = rowOffset + x;
+
+                // Thread-safe pixel update
+                lock (window.locks[pixelIndex])
+                {
+                    if (depth >= window.depthBuffer[pixelIndex]) continue;
+
+                    window.depthBuffer[pixelIndex] = depth;
+                    window.normalBuffer[pixelIndex] = normal;
+                    window.albedoBuffer[pixelIndex] = GetDirectionalLight(pixelIndex);
+                }
             }
         }
     }
 
-    private static void RenderTriangle(Triangle tri, Transform transform, Camera camera)
+    private static void ProcessModel(Model model)
     {
-        tri.Transform(transform);
+        model.RasterPoints.Clear();
 
-        Triangle2D triangle = FlattenTriangle(tri, camera);
-        triangle.GetBounds();
+        Span<float3> viewPoints = stackalloc float3[3];
 
-        int xMin = Math.Max(0, (int) MathF.Floor(triangle.boundsMin.x));
-        int yMin = Math.Max(0, (int) MathF.Floor(triangle.boundsMin.y));
-
-        int xMax = Math.Min(window.size.x - 1, (int) MathF.Ceiling(triangle.boundsMax.x));
-        int yMax = Math.Min(window.size.y - 1, (int) MathF.Ceiling(triangle.boundsMax.y));
-
-        if (xMin > xMax || yMin > yMax)
-            return;
-
-        // initialise the triangle weights
-        triangle.GetWeights();
-
-        // weights of the pixel at the topleft of the screen
-        float3 initialWeights = triangle.GetWeightsAtPoint(
-            new float2(xMin + 0.5f, yMin + 0.5f)
-        );
-
-        float3 stepX = triangle.weightStepX;
-        float3 stepY = triangle.weightStepY;
-
-        Parallel.For(yMin, yMax, y =>
+        for (int i = 0; i < model.positions.Length; i += 3)
         {
-            int rowOffset = y * window.size.x;
+            viewPoints[0] = WorldToView(model.positions[i + 0], model.Transform);
+            viewPoints[1] = WorldToView(model.positions[i + 1], model.Transform);
+            viewPoints[2] = WorldToView(model.positions[i + 2], model.Transform);
 
-            float3 weights = initialWeights + (y - yMin) * stepY;
+            float clipDepth = scene.camera.nearPlane;
 
-            for (int x = xMin; x < xMax; x++, weights += stepX)
+            if (viewPoints[0].z > clipDepth && viewPoints[1].z > clipDepth && viewPoints[2].z > clipDepth)
             {
-                if (!triangle.IsPointInTriangle(weights)) continue;
-                
-                int pixelIndex = rowOffset + x;
-
-                float depth = depthBuffer[pixelIndex];
-                float newDepth = triangle.GetDepthAtPoint(weights);
-
-                if (newDepth > depth) continue;
-
-                float3 normal = triangle.GetNormalAtPoint(tri, weights);
-
-                depthBuffer[pixelIndex] = newDepth;
-                normalBuffer[pixelIndex] = normal;
-                albedoBuffer[pixelIndex] = Color.Lerp(Color.Black, tri.col, GetDirectionalLight(normal));
+                AddRasterisedPoint(model, viewPoints[0], i + 0);
+                AddRasterisedPoint(model, viewPoints[1], i + 1);
+                AddRasterisedPoint(model, viewPoints[2], i + 2);
             }
+        }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static Color GetDirectionalLight(int pixelIndex)
+    {
+        float3 normal = window.normalBuffer[pixelIndex].Normalize();
+
+        float fac = 0.5f * Support.Dot(normal, -scene.sunDirection) + 0.5f;
+        fac = Math.Clamp(fac, 0f, 1f);
+
+        return Color.Lerp(Color.Black, Color.White, fac);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static float3 WorldToView(float3 vertexPosition, Transform transform)
+    {
+        float3 vertexWorldPos = transform.LocalToWorld(vertexPosition);
+        float3 vertexViewPos = scene.camera.Transform.WorldToLocal(vertexWorldPos);
+
+        return vertexViewPos;
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static float2 ViewToScreen(float3 viewPosition, Transform transform)
+    {
+        float screenHeight_world = MathF.Tan(scene.camera.fov / 2) * 2;
+        float pixelsPerWorldUnit = window.size.y / screenHeight_world / viewPosition.z;
+
+        float2 pixelOffset = pixelsPerWorldUnit * viewPosition.xy;
+        float2 vertex_screen = 0.5f * window.size + pixelOffset;
+        return vertex_screen;
+    }
+
+    private static void AddRasterisedPoint(Model model, float3 viewPoint, int vertIndex)
+    {
+        model.RasterPoints.Add(new RasterPoint()
+        {
+            depth = viewPoint.z,
+            position = ViewToScreen(viewPoint, model.Transform),
+            texCoord = model.texCoords[vertIndex],
+            normal = model.normals[vertIndex],
         });
-    }
-
-    private static Triangle2D FlattenTriangle(Triangle tri, Camera camera)
-    {
-        float3 vertex1 = WorldToScreen(tri.vertex1.position, camera);
-        float3 vertex2 = WorldToScreen(tri.vertex2.position, camera);
-        float3 vertex3 = WorldToScreen(tri.vertex3.position, camera);
-
-        return new Triangle2D(vertex1, vertex2, vertex3);
-    }
-
-    private static float3 WorldToScreen(float3 vertex, Camera camera)
-    {
-        float3 cameraVertex = vertex - camera.transform.position;
-
-        float cameraWorldHeight = MathF.Tan(camera.fov * 0.5f) * 2f;
-        float pixelsPerWorldUnit = window.size.y / cameraWorldHeight / cameraVertex.z;
-
-        float2 pixelOffset = new float2(pixelsPerWorldUnit * cameraVertex.x, pixelsPerWorldUnit * cameraVertex.y);
-        float2 screenPos = pixelOffset + new float2(0.5f * window.size.x, 0.5f * window.size.y);
-
-        return new float3(screenPos.x, screenPos.y, cameraVertex.z);
-    }
-
-    private static float GetDirectionalLight(float3 normal)
-    {
-        float intensity = Support.Dot(normal, scene.sunDirection) * scene.sunStrength;
-
-        return intensity * 0.5f + 0.5f;
-    }
-
-    private static float GetGlobalLight()
-    {
-        return 1f;
     }
 }
