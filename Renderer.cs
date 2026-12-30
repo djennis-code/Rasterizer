@@ -22,7 +22,7 @@ public class Window(int x, int y)
     public void ClearBuffers()
     {
         Array.Clear(albedoBuffer);
-        Array.Fill(depthBuffer, float.PositiveInfinity);
+        Array.Fill(depthBuffer, float.NegativeInfinity);
         Array.Clear(normalBuffer);
 
         if (locks[0] == null)
@@ -177,25 +177,25 @@ public static class Renderer
         float2 pixelOrigin = new float2(xMin + 0.5f, yMin + 0.5f);
         float3 initialWeights = Triangle.GetWeightsAtPoint(pixelOrigin, weightMatrix);
 
-        float3 depthMatrix = Triangle.DepthsFromWeights(depths, weightMatrix);
-        float initialDepth = Triangle.GetDepthAtPoint(depths, initialWeights);
+        float3 invDepthMatrix = Triangle.DepthsFromWeights(1f / depths, weightMatrix);
+        float initialInvDepth = Triangle.GetDepthAtPoint(1f / depths, initialWeights);
 
         Matrix3 normalMatrix = Triangle.NormalsFromWeights(normals, weightMatrix);
         float3 initialNormal = Triangle.GetNormalAtPoint(normals, initialWeights);
 
-        Matrix3x2 texCoordsMatrix = Triangle.TexelFromWeights(texCoords, weightMatrix);
-        float2 initialTexCoord = Triangle.GetTexCoordAtPoint(texCoords, initialWeights);
+        Matrix3x2 texCoordsMatrix = Triangle.TexelFromWeights(texCoords / depths, weightMatrix);
+        float2 initialTexCoord = Triangle.GetTexCoordAtPoint(texCoords / depths, initialWeights);
 
         for (int y = yMin; y < yMax; y++)
         {
             int rowOffset = y * window.size.x;
 
             float3 weights = initialWeights + (y - yMin) * weightMatrix.col2;
-            float depth = initialDepth + (y - yMin) * depthMatrix.y;
+            float invDepth = initialInvDepth + (y - yMin) * invDepthMatrix.y;
             float3 normal = initialNormal + (y - yMin) * normalMatrix.col2;
             float2 texCoord = initialTexCoord + (y - yMin) * texCoordsMatrix.col2;
 
-            for (int x = xMin; x < xMax; x++, weights += weightMatrix.col1, depth += depthMatrix.x, normal += normalMatrix.col1, texCoord += texCoordsMatrix.col1)
+            for (int x = xMin; x < xMax; x++, weights += weightMatrix.col1, invDepth += invDepthMatrix.x, normal += normalMatrix.col1, texCoord += texCoordsMatrix.col1)
             {
                 if (!Triangle.IsPointInTriangle(weights)) continue;
 
@@ -204,11 +204,11 @@ public static class Renderer
                 // Thread-safe pixel update
                 lock (window.locks[pixelIndex])
                 {
-                    if (depth >= window.depthBuffer[pixelIndex]) continue;
+                    if (invDepth < window.depthBuffer[pixelIndex]) continue;
 
-                    float3 textureSample = model.Texture.Sample(texCoord);
+                    float3 textureSample = model.Texture.Sample(texCoord / invDepth);
 
-                    window.depthBuffer[pixelIndex] = depth;
+                    window.depthBuffer[pixelIndex] = invDepth;
                     window.normalBuffer[pixelIndex] = -normal;
                     window.albedoBuffer[pixelIndex] = GetDirectionalLight(pixelIndex, textureSample);
                 }
