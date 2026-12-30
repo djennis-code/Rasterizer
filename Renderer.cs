@@ -23,7 +23,7 @@ public class Window(int x, int y)
     {
         Array.Clear(albedoBuffer);
         Array.Fill(depthBuffer, float.PositiveInfinity);
-        //Array.Clear(normalBuffer);
+        Array.Clear(normalBuffer);
 
         if (locks[0] == null)
         {
@@ -33,6 +33,38 @@ public class Window(int x, int y)
             }
         }
     }
+
+    public Color[] DepthToColors(float min, float max)
+    {
+        Color[] colors = new Color[depthBuffer.Length];
+
+        Parallel.For(0, depthBuffer.Length, i =>
+        {
+            int fac = (int)(255 * Support.Remap01(depthBuffer[i], min, max));
+
+            if (float.IsInfinity(depthBuffer[i])) fac = 0;
+
+            colors[i] = new Color(fac, fac, fac);
+        });
+
+        return colors;
+    }
+
+    public Color[] NormalToColors()
+    {
+        Color[] colors = new Color[normalBuffer.Length];
+
+        for (int i = 0; i < normalBuffer.Length; i++)
+        {
+            float3 val = normalBuffer[i];
+
+            if (val.x == 0 && val.y == 0 && val.z == 0) colors[i] = Color.Black;
+            else colors[i] = new Color(val.r, val.g, val.b);
+        }
+
+        return colors;
+    }
+
 }
 
 public static class Renderer
@@ -87,44 +119,11 @@ public static class Renderer
             Raylib.EndDrawing();
 
 			deltaTime = Raylib.GetFrameTime();
+            //Console.WriteLine(deltaTime);
         }
 
 		Raylib.CloseWindow();
 	}
-
-	private static Color[] DepthToColors()
-	{
-		Color[] colors = new Color[window.depthBuffer.Length];
-
-		float min = scene.camera.nearPlane;
-		float max = scene.camera.farPlane;
-
-        Parallel.For(0, window.depthBuffer.Length, i =>
-        {
-            int fac = (int)(255 * Support.Remap01(window.depthBuffer[i], min, max));
-
-            if (float.IsInfinity(window.depthBuffer[i])) fac = 0;
-
-            colors[i] = new Color(fac, fac, fac);
-        });
-
-		return colors;
-	}
-
-    private static Color[] NormalToColors()
-    {
-        Color[] colors = new Color[window.normalBuffer.Length];
-
-        for (int i = 0; i < window.normalBuffer.Length; i++)
-        {
-            float3 val = window.normalBuffer[i];
-
-            if (val.x == 0 && val.y == 0 && val.z == 0) colors[i] = Color.Black;
-            else colors[i] = new Color(-val.r, -val.g, -val.b);
-        }
-
-        return colors;
-    }
 
     private static void RenderModels()
     {
@@ -133,6 +132,9 @@ public static class Renderer
         foreach (Model model in scene.models)
         {
             int triangleCount = model.RasterPoints.Count / 3;
+
+            long totalPoints = 0;
+            long trianglePoints = 0;
 
             Parallel.For(0, triangleCount, n =>
             {
@@ -166,6 +168,7 @@ public static class Renderer
 
         float3 depths = new(r1.depth, r2.depth, r3.depth);
         Matrix3 normals = new(r1.normal, r2.normal, r3.normal);
+        Matrix3x2 texCoords = new(r1.texCoord, r2.texCoord, r3.texCoord);
 
         //initialise the triangle weights
         Matrix3 weightMatrix = Triangle.GetWeights(p1, p2, p3);
@@ -180,6 +183,9 @@ public static class Renderer
         Matrix3 normalMatrix = Triangle.NormalsFromWeights(normals, weightMatrix);
         float3 initialNormal = Triangle.GetNormalAtPoint(normals, initialWeights);
 
+        Matrix3x2 texCoordsMatrix = Triangle.TexelFromWeights(texCoords, weightMatrix);
+        float2 initialTexCoord = Triangle.GetTexCoordAtPoint(texCoords, initialWeights);
+
         for (int y = yMin; y < yMax; y++)
         {
             int rowOffset = y * window.size.x;
@@ -187,8 +193,9 @@ public static class Renderer
             float3 weights = initialWeights + (y - yMin) * weightMatrix.col2;
             float depth = initialDepth + (y - yMin) * depthMatrix.y;
             float3 normal = initialNormal + (y - yMin) * normalMatrix.col2;
+            float2 texCoord = initialTexCoord + (y - yMin) * texCoordsMatrix.col2;
 
-            for (int x = xMin; x < xMax; x++, weights += weightMatrix.col1, depth += depthMatrix.x, normal += normalMatrix.col1)
+            for (int x = xMin; x < xMax; x++, weights += weightMatrix.col1, depth += depthMatrix.x, normal += normalMatrix.col1, texCoord += texCoordsMatrix.col1)
             {
                 if (!Triangle.IsPointInTriangle(weights)) continue;
 
@@ -199,9 +206,11 @@ public static class Renderer
                 {
                     if (depth >= window.depthBuffer[pixelIndex]) continue;
 
+                    float3 textureSample = model.Texture.Sample(texCoord);
+
                     window.depthBuffer[pixelIndex] = depth;
-                    window.normalBuffer[pixelIndex] = normal;
-                    window.albedoBuffer[pixelIndex] = GetDirectionalLight(pixelIndex);
+                    window.normalBuffer[pixelIndex] = -normal;
+                    window.albedoBuffer[pixelIndex] = GetDirectionalLight(pixelIndex, textureSample);
                 }
             }
         }
@@ -231,14 +240,16 @@ public static class Renderer
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static Color GetDirectionalLight(int pixelIndex)
+    private static Color GetDirectionalLight(int pixelIndex, float3 pixelColor)
     {
         float3 normal = window.normalBuffer[pixelIndex].Normalize();
 
-        float fac = 0.5f * Support.Dot(normal, -scene.sunDirection) + 0.5f;
+        float fac = 0.5f * Support.Dot(normal, scene.sunDirection) + 0.5f;
         fac = Math.Clamp(fac, 0f, 1f);
 
-        return Color.Lerp(Color.Black, Color.White, fac);
+        float3 col = fac * pixelColor;
+
+        return new Color(col.r, col.g, col.b);
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]

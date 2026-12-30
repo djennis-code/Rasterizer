@@ -1,5 +1,5 @@
 ﻿using Rasteriser;
-using System.Runtime.Intrinsics.X86;
+using System.Drawing;
 
 public struct Edge
 {
@@ -67,6 +67,15 @@ public static class Triangle
         return new(normalStepX, normalStepY, normalConst);
     }
 
+    public static Matrix3x2 TexelFromWeights(Matrix3x2 texels, Matrix3 weightMatrix)
+    {
+        float2 colorStepX = texels * weightMatrix.col1;
+        float2 colorStepY = texels * weightMatrix.col2;
+        float2 colorConst = texels * weightMatrix.col3;
+
+        return new(colorStepX, colorStepY, colorConst);
+    }
+
     public static float3 GetWeightsAtPoint(float2 point, Matrix3 weights)
         => point.x * weights.col1 + point.y * weights.col2 + weights.col3;
 
@@ -84,4 +93,7 @@ public static class Triangle
 
     public static float3 GetNormalAtPoint(Matrix3 normals, float3 weights)
         => weights.x * normals.col1 + weights.y * normals.col2 + weights.z * normals.col3;
+
+    public static float2 GetTexCoordAtPoint(Matrix3x2 texCoords, float3 weights)
+        => weights.x * texCoords.col1 + weights.y * texCoords.col2 + weights.z * texCoords.col3;
 }

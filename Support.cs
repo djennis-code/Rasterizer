@@ -43,6 +43,10 @@ public struct float2(float x, float y)
         => new(fac.x * vec.x, fac.y * vec.y);
     public static float2 operator *(int2 fac, float2 vec)
         => new(fac.x * vec.x, fac.y * vec.y);
+    public static float2 operator /(float2 vec, float fac)
+        => new(vec.x / fac, vec.y / fac);
+    public static float2 operator /(float fac, float2 vec)
+        => new(fac / vec.x, fac / vec.y);
 }
 
 public struct float3(float x, float y, float z)
@@ -65,6 +69,10 @@ public struct float3(float x, float y, float z)
         => new(fac * vec.x, fac * vec.y, fac * vec.z);
     public static float3 operator *(float3 fac, float3 vec)
         => new(fac.x * vec.x, fac.y * vec.y, fac.z * vec.z);
+    public static float3 operator /(float3 vec, float fac)
+        => new(vec.x / fac, vec.y / fac, vec.z / fac);
+    public static float3 operator /(float fac, float3 vec)
+        => new(fac / vec.x, fac / vec.y, fac / vec.z);
     public static float3 operator /(float3 fac, float3 vec)
         => new(fac.x / vec.x, fac.y / vec.y, fac.z / vec.z);
     public static float3 operator +(float3 vec1, float3 vec2)
@@ -103,6 +111,27 @@ public struct Matrix3(float3 vec1, float3 vec2, float3 vec3)
 
         return new Matrix3(col1, col2, col3);
     }
+}
+
+public struct Matrix3x2(float2 vec1, float2 vec2, float2 vec3)
+{
+    public float2 col1 = vec1;
+    public float2 col2 = vec2;
+    public float2 col3 = vec3;
+
+    public float3 row1 = new(vec1.x, vec2.x, vec3.x);
+    public float3 row2 = new(vec1.y, vec2.y, vec3.y);
+
+    public static float2 operator *(Matrix3x2 mat, float3 vec)
+        => new(Support.Dot(mat.row1, vec), Support.Dot(mat.row2, vec));
+    public static Matrix3x2 operator *(float fac, Matrix3x2 mat)
+        => new(fac * mat.col1, fac * mat.col2, fac * mat.col3);
+    public static Matrix3x2 operator /(Matrix3x2 mat, float fac)
+        => new(mat.col1 / fac, mat.col2 / fac, mat.col3 / fac);
+    public static Matrix3x2 operator /(Matrix3x2 mat, float3 fac)
+        => new(mat.col1 / fac.x, mat.col2 / fac.y, mat.col3 / fac.z);
+    public static Matrix3x2 operator /(float fac, Matrix3x2 mat)
+        => new(fac / mat.col1, fac / mat.col2, fac / mat.col3);
 }
 
 public static class Support

@@ -8,9 +8,9 @@ public class Camera(float fov)
     public float nearPlane = 0.01f;
     public float farPlane = 10f;
     public float fov = fov * MathF.Tau / 360f;
-
-    public float walkSpeed = 1f;
-    public float turnSpeed = 0.5f;
+    
+    public float walkSpeed = 2f;
+    public float turnSpeed = 1f;
 }
 
 public class Scene
@@ -39,7 +39,7 @@ public class Scene
         if (Raylib.IsKeyDown(KeyboardKey.W)) translation.y = 1;
         else if (Raylib.IsKeyDown(KeyboardKey.S)) translation.y = -1;
 
-        // rotation; x=pitch, y=yaw
+        // rotation; x=yaw, y=pitch
         if (Raylib.IsKeyDown(KeyboardKey.Right)) rotation.x = 1;
         else if (Raylib.IsKeyDown(KeyboardKey.Left)) rotation.x = -1;
 
